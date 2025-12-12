@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Chatbot Ironia y Sarcasmo</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <script>
+        window.sampleErrors = {{ sample_errors | tojson | safe }};
+        window.sampleTexts = {{ sample_texts | tojson | safe }};
+        window.answers = {{ answers | tojson | safe }};
+    </script>
+</head>
+<body>
+    <div class="page">
+        <header class="hero">
+            <div>
+                <p class="eyebrow">Taller PLN · Ironia y Sarcasmo</p>
+                <h1>Chatbot que detecta ironia en espanol</h1>
+                <p class="lede">
+                    Entrenado con {{ dataset_size }} frases etiquetadas. Modelo TF-IDF + Regresion Logistica.
+                    Precisión de prueba {{ (accuracy * 100) | round(1) }}% con {{ incorrect }} errores sobre {{ test_size }} frases.
+                </p>
+                <div class="chips">
+                    {% for label, count in class_balance.items() %}
+                        <span class="chip">Clase {{ label }}: {{ count }}</span>
+                    {% endfor %}
+                </div>
+            </div>
+            <div class="hero-card">
+                <p class="label">Respuestas del taller</p>
+                <ul>
+                    <li>{{ answers["pregunta_1"] }}</li>
+                    <li>{{ answers["pregunta_2"] }}</li>
+                    <li>{{ answers["pregunta_3"] }}</li>
+                    <li>{{ answers["pregunta_4"] }}</li>
+                </ul>
+            </div>
+        </header>
+
+        <main class="layout">
+            <section class="panel info-panel">
+                <div class="card">
+                    <div class="card-head">
+                        <h2>Dataset y ejemplos</h2>
+                        <p>Pequena muestra aleatoria para inspeccionar el tipo de frases.</p>
+                    </div>
+                    <div class="table">
+                        <div class="table-head">
+                            <span>Texto</span>
+                            <span>Ironia</span>
+                            <span>Sentimiento</span>
+                            <span>Dominio</span>
+                        </div>
+                        {% for row in sample_texts %}
+                            <div class="table-row">
+                                <span>{{ row["texto"] }}</span>
+                                <span>{{ row["es_ironico"] }}</span>
+                                <span>{{ row["sentimiento_real"] }}</span>
+                                <span>{{ row["dominio"] }}</span>
+                            </div>
+                        {% endfor %}
+                    </div>
+                </div>
+
+                <div class="card">
+                    <div class="card-head">
+                        <h2>Evaluacion rapida</h2>
+                        <p>Errores detectados en el conjunto de prueba ({{ incorrect }} casos).</p>
+                    </div>
+                    <div class="error-list" id="error-list"></div>
+                    <pre class="report">{{ report }}</pre>
+                </div>
+            </section>
+
+            <section class="panel chat-panel">
+                <div class="card chat-card">
+                    <div class="card-head">
+                        <h2>Chatbot detector</h2>
+                        <p>Escribe una frase y el bot responde si percibe ironia.</p>
+                    </div>
+                    <div id="chat-log" class="chat-log">
+                        <div class="msg bot">
+                            <div class="avatar">🤖</div>
+                            <div>
+                                <p class="meta">Bot</p>
+                                <p>Hola, soy el bot que analiza ironia. Escribe tu frase y te dire si suena ironica.</p>
+                            </div>
+                        </div>
+                    </div>
+                    <form id="chat-form" class="chat-form">
+                        <input id="user-input" type="text" placeholder="Ejemplo: Genial, otra reunion que pudo ser un correo..." autocomplete="off" />
+                        <button type="submit">Enviar</button>
+                    </form>
+                </div>
+            </section>
+        </main>
+    </div>
+
+    <script>
+        const chatForm = document.getElementById("chat-form");
+        const chatLog = document.getElementById("chat-log");
+        const userInput = document.getElementById("user-input");
+        const errorList = document.getElementById("error-list");
+
+        function addMessage(sender, text, meta = "") {
+            const wrap = document.createElement("div");
+            wrap.className = "msg " + (sender === "user" ? "user" : "bot");
+            wrap.innerHTML = `
+                <div class="avatar">${sender === "user" ? "🙂" : "🤖"}</div>
+                <div>
+                    <p class="meta">${meta || (sender === "user" ? "Tu" : "Bot")}</p>
+                    <p>${text}</p>
+                </div>
+            `;
+            chatLog.appendChild(wrap);
+            chatLog.scrollTop = chatLog.scrollHeight;
+        }
+
+        async function handleSubmit(evt) {
+            evt.preventDefault();
+            const text = userInput.value.trim();
+            if (!text) {
+                return;
+            }
+            addMessage("user", text, "Tu mensaje");
+            userInput.value = "";
+
+            try {
+                const res = await fetch("/predict", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ message: text }),
+                });
+                const data = await res.json();
+                if (!res.ok) {
+                    addMessage("bot", data.error || "No pude procesar tu texto.");
+                    return;
+                }
+
+                const meta = `Etiqueta: ${data.label} · Confianza ironia: ${data.prob_ironico}`;
+                addMessage("bot", data.reply, meta);
+            } catch (err) {
+                addMessage("bot", "Ocurrio un error llamando al modelo.");
+            }
+        }
+
+        function renderErrors() {
+            if (!window.sampleErrors || !window.sampleErrors.length) {
+                errorList.innerHTML = "<p>Sin errores en la particion de prueba actual.</p>";
+                return;
+            }
+            errorList.innerHTML = "";
+            window.sampleErrors.forEach((item) => {
+                const row = document.createElement("div");
+                row.className = "error-item";
+                row.innerHTML = `
+                    <p>${item.texto}</p>
+                    <p class="meta">Real: ${item.etiqueta_real} · Prediccion: ${item.prediccion}</p>
+                `;
+                errorList.appendChild(row);
+            });
+        }
+
+        chatForm.addEventListener("submit", handleSubmit);
+        renderErrors();
+    </script>
+</body>
+</html>
